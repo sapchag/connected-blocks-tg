@@ -90,6 +90,38 @@ body {
 	z-index: 1;
 }
 		</style>
+		<script>
+// Разблокировка Web Audio: браузеры запускают AudioContext только после жеста
+// пользователя, поэтому до первого нажатия звук молчит. Запоминаем созданные
+// контексты и возобновляем их при первом касании/клике/клавише.
+(function () {
+	var NativeAudioContext = window.AudioContext || window.webkitAudioContext;
+	if (!NativeAudioContext) return;
+	var contexts = [];
+	function TrackedAudioContext() {
+		var args = Array.prototype.slice.call(arguments);
+		var ctx = new (Function.prototype.bind.apply(NativeAudioContext, [null].concat(args)))();
+		contexts.push(ctx);
+		return ctx;
+	}
+	TrackedAudioContext.prototype = NativeAudioContext.prototype;
+	window.AudioContext = TrackedAudioContext;
+	if (window.webkitAudioContext) window.webkitAudioContext = TrackedAudioContext;
+	function unlockAudio() {
+		for (var i = 0; i < contexts.length; i++) {
+			try {
+				if (contexts[i].state !== 'running') contexts[i].resume();
+			} catch (e) {}
+		}
+	}
+	var events = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'keydown', 'keyup', 'click'];
+	for (var j = 0; j < events.length; j++) {
+		window.addEventListener(events[j], unlockAudio, { capture: true, passive: true });
+	}
+	document.addEventListener('visibilitychange', function () { if (!document.hidden) unlockAudio(); });
+	window.__unlockGameAudio = unlockAudio;
+})();
+</script>
 		<!-- Telegram Mini Apps SDK. If it fails to load (local browser run), the bridge below degrades safely. -->
 		<script src="https://telegram.org/js/telegram-web-app.js"></script>
 		<script>
@@ -164,7 +196,7 @@ window.PlatformBridge = (function () {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":140684,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":141068,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
