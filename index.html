@@ -124,6 +124,25 @@ body {
 </script>
 		<!-- Telegram Mini Apps SDK. If it fails to load (local browser run), the bridge below degrades safely. -->
 		<script src="https://telegram.org/js/telegram-web-app.js"></script>
+		<!-- AdsGram (Telegram Mini App ad network). Block IDs come from the partner dashboard (partner.adsgram.ai):
+		     Reward block id — digits (e.g. "12345"), Interstitial block id — "int-12345".
+		     Leave both empty to keep ads off: the game works exactly as before. -->
+		<script>
+window.PlatformAdsConfig = {
+	rewardedBlockId: '',
+	interstitialBlockId: '',
+	debug: false
+};
+(function () {
+	var cfg = window.PlatformAdsConfig || {};
+	if (!cfg.rewardedBlockId && !cfg.interstitialBlockId) return;
+	if (window.Adsgram) return;
+	var s = document.createElement('script');
+	s.src = 'https://sad.adsgram.ai/js/sad.min.js';
+	s.async = true;
+	document.head.appendChild(s);
+})();
+</script>
 		<script>
 // Bridge exposed to Godot via JavaScriptBridge (see scripts/platform_sdk.gd).
 window.PlatformBridge = (function () {
@@ -171,7 +190,31 @@ window.PlatformBridge = (function () {
 		},
 		gameplayStart: function () {},
 		gameplayStop: function () {},
-		showFullscreenAd: function () {}
+		hasRewardedAd: function () {
+			var cfg = window.PlatformAdsConfig || {};
+			return !!(cfg.rewardedBlockId && window.Adsgram && window.Adsgram.init);
+		},
+		// Interstitial на естественном перерыве (старт новой партии после Game Over).
+		showFullscreenAd: function () {
+			var cfg = window.PlatformAdsConfig || {};
+			var id = cfg.interstitialBlockId || '';
+			if (!id || !(window.Adsgram && window.Adsgram.init)) return;
+			try {
+				window.Adsgram.init({ blockId: id, debug: !!cfg.debug }).show().catch(function () {});
+			} catch (e) {}
+		},
+		// Reward: done(true) — ролик досмотрен, можно выдать награду; done(false) — отказ/ошибка/реклама выключена.
+		showRewardedAd: function (done) {
+			var cb = (typeof done === 'function') ? done : function () {};
+			var cfg = window.PlatformAdsConfig || {};
+			var id = cfg.rewardedBlockId || '';
+			if (!id || !(window.Adsgram && window.Adsgram.init)) { cb(false); return; }
+			try {
+				window.Adsgram.init({ blockId: id, debug: !!cfg.debug }).show().then(function (result) {
+					cb(!!(result && result.done));
+				}).catch(function () { cb(false); });
+			} catch (e) { cb(false); }
+		}
 	};
 })();
 </script>
@@ -196,7 +239,7 @@ window.PlatformBridge = (function () {
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":141068,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":143324,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
