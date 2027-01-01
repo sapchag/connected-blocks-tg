@@ -165,6 +165,8 @@ body {
 	align-items: center;
 	justify-content: center;
 	border-radius: 10px;
+	touch-action: none;
+	-webkit-touch-callout: none;
 }
 
 .touch-btn svg {
@@ -228,7 +230,8 @@ body {
 	pointer-events: auto;
 }
 
-.overlay[data-overlay='controls'] .ov-text {
+.overlay[data-overlay='controls'] .ov-text,
+.overlay[data-overlay='intro'] .ov-text {
 	font-size: 15px;
 }
 
@@ -2153,10 +2156,31 @@ const EN = {
   'Собери сеть из 5 фигур': 'Build a network of 5 pieces',
   'Убери 5 сетей': 'Clear 5 networks',
   'Запусти цепную реакцию': 'Trigger a chain reaction',
+  'Это не тетрис': 'This is not Tetris',
+  'Понятно, играть': 'Got it — play',
 };
 
+const INTRO_RU =
+  'Здесь линии НЕ собираются и НЕ стираются: заполненный ряд ничего не убирает.\n\n' +
+  '• У каждой фигурки есть разъёмы: оранжевый штырь и бирюзовое гнездо.\n' +
+  '• Соедини разъёмы: штырь входит в гнездо, зелёное кольцо — контакт есть.\n' +
+  '• Когда соединены все разъёмы фигурки, она исчезает вместе со своей сетью.\n' +
+  '• Фигурки без опоры падают целиком — так запускается цепная реакция.\n' +
+  '• Из двух фигурок «Далее» можно выбрать следующую.\n\n' +
+  'Цель партии — выполнить 3 задания и набрать очки. Подробные правила — кнопка «Управление».';
+
+const INTRO_EN =
+  'Lines are NOT filled or cleared here: a full row does nothing.\n\n' +
+  '• Every piece has connectors: an amber plug and a teal socket.\n' +
+  '• Link connectors: a plug goes into a socket, and a green ring means linked.\n' +
+  '• When every connector on a piece is linked, it disappears together with its network.\n' +
+  '• Unsupported pieces fall as a whole — that is how a chain reaction starts.\n' +
+  '• Choose which of the two NEXT pieces comes next.\n\n' +
+  'Goal of a run: complete 3 tasks and score points. Full rules are under Controls.';
+
 const HELP_PREFIX_RU =
-  'ПРАВИЛА\nСоедини все разъёмы — сеть исчезнет. Без разъёмов не выпадают.\n' +
+  'ПРАВИЛА\nЭто НЕ тетрис: линии не собираются и не исчезают.\n' +
+  'Соедини все разъёмы фигурки — её сеть исчезнет. Без разъёмов не выпадают.\n' +
   'Оранжевый кружок — штырь, бирюзовое кольцо — гнездо.\n' +
   'Зелёное кольцо — разъём соединён. Группа без опоры падает целиком.\n\n' +
   'На телефоне — пять кнопок внизу экрана:\n' +
@@ -2179,7 +2203,8 @@ const HELP_SUFFIX_RU =
   'На высоких уровнях адаптивный мешок чаще даёт фигурки с нужным разъёмом.';
 
 const HELP_PREFIX_EN =
-  'RULES\nConnect every connector on a piece — its network disappears. Pieces without connectors never drop.\n' +
+  'RULES\nThis is NOT Tetris: lines are not filled or cleared.\n' +
+  'Connect every connector on a piece — its network disappears. Pieces without connectors never drop.\n' +
   'Amber dot — plug, teal ring — socket.\n' +
   'A green ring means the connector is linked. An unsupported group falls as a whole.\n\n' +
   'On mobile — five buttons at the bottom of the screen:\n' +
@@ -2235,6 +2260,10 @@ const I18n = {
   controlsHelp(bonusText) {
     if (this.lang === 'ru') return HELP_PREFIX_RU + bonusText + HELP_SUFFIX_RU;
     return HELP_PREFIX_EN + bonusText + HELP_SUFFIX_EN;
+  },
+
+  introText() {
+    return this.lang === 'ru' ? INTRO_RU : INTRO_EN;
   },
 };
 
@@ -2315,7 +2344,33 @@ class Field {
     this._prevRightDown = false;
     this._leftRepeatTimer = 0;
     this._rightRepeatTimer = 0;
+    this._leftTapPending = false;
+    this._rightTapPending = false;
     this._lockTimer = -1;
+  }
+
+  // Нажатия направлений: короткий тап (нажал и отпустил между двумя тиками)
+  // запоминается, чтобы не теряться в _updateHorizontalInput.
+  pressLeft() {
+    if (!this.inputLeft) {
+      this.inputLeft = true;
+      this._leftTapPending = true;
+    }
+  }
+
+  releaseLeft() {
+    this.inputLeft = false;
+  }
+
+  pressRight() {
+    if (!this.inputRight) {
+      this.inputRight = true;
+      this._rightTapPending = true;
+    }
+  }
+
+  releaseRight() {
+    this.inputRight = false;
   }
 
   // ---- события ----
@@ -2370,6 +2425,8 @@ class Field {
     this._prevRightDown = false;
     this._leftRepeatTimer = 0;
     this._rightRepeatTimer = 0;
+    this._leftTapPending = false;
+    this._rightTapPending = false;
     this._lockTimer = -1;
     this.emit('score_changed', this.score);
     this.emit('max_group_changed', this.maxGroup);
@@ -2415,6 +2472,8 @@ class Field {
     this._prevRightDown = false;
     this._leftRepeatTimer = 0;
     this._rightRepeatTimer = 0;
+    this._leftTapPending = false;
+    this._rightTapPending = false;
     this.emit('paused_changed', this.isPaused);
   }
 
@@ -2819,8 +2878,14 @@ class Field {
     const config = this.config;
     const leftDown = this.inputLeft;
     const rightDown = this.inputRight;
-    const leftJust = leftDown && !this._prevLeftDown;
-    const rightJust = rightDown && !this._prevRightDown;
+    const leftTap = this._leftTapPending;
+    const rightTap = this._rightTapPending;
+    this._leftTapPending = false;
+    this._rightTapPending = false;
+    // Короткое нажатие могло начаться и закончиться между двумя тиками —
+    // его подхватывает флаг накопленного тапа.
+    const leftJust = leftTap || (leftDown && !this._prevLeftDown);
+    const rightJust = rightTap || (rightDown && !this._prevRightDown);
     this._prevLeftDown = leftDown;
     this._prevRightDown = rightDown;
     if (leftDown && rightDown) {
@@ -4533,6 +4598,7 @@ class UI {
       gameOver: this._makeOverlay(board, 350, 470, 'gameOver'),
       controls: this._makeOverlay(board, 400, 760, 'controls'),
       stats: this._makeOverlay(board, 400, 600, 'stats'),
+      intro: this._makeOverlay(board, 420, 600, 'intro'),
     };
 
     // Пауза.
@@ -4543,6 +4609,15 @@ class UI {
       const resume = this._overlayButton(I18n.t('Продолжить'), 26, BTN_CYAN, () => this.handlers.onPause());
       box.append(resume);
       box.append(this._overlayButton(I18n.t('Начать заново'), 20, BTN_DARK, () => this.handlers.onRestart()));
+    }
+
+    // Первый запуск: короткое объяснение, чем игра отличается от тетриса.
+    {
+      const box = this.overlays.intro.box;
+      box.append(el('div', { cls: 'ov-title', text: I18n.t('Это не тетрис'), style: { fontSize: '28px', color: COLOR_TEXT } }));
+      const text = el('div', { cls: 'ov-text', text: I18n.introText() });
+      box.append(text);
+      box.append(this._overlayButton(I18n.t('Понятно, играть'), 22, BTN_CYAN, () => this.handlers.onIntroClose()));
     }
 
     // Окончание игры.
@@ -4610,8 +4685,11 @@ class UI {
     if (this.layoutMode === 'wide') {
       place(bar, this.layout.touch_x, this.layout.touch_y, this.layout.touch_w, this.layout.touch_h);
     } else {
-      bar.style.left = '12px';
-      bar.style.right = '12px';
+      // По 36 логических px (≈18–20 CSS px на телефоне) от левого и правого краёв:
+      // иначе крайняя левая кнопка попадает в зону системного свайпа «назад»
+      // и нажатия «влево» перехватываются системой.
+      bar.style.left = '36px';
+      bar.style.right = '36px';
       bar.style.bottom = '12px';
       bar.style.height = '92px';
     }
@@ -4631,23 +4709,37 @@ class UI {
     const flip = makeTouch('flip');
     const down = makeTouch('down');
 
-    const hold = (btn, prop) => {
+    const hold = (btn, kind) => {
+      const press = () => {
+        if (kind === 'left') this.field.pressLeft();
+        else if (kind === 'right') this.field.pressRight();
+        else this.field.inputDown = true;
+      };
+      const release = () => {
+        if (kind === 'left') this.field.releaseLeft();
+        else if (kind === 'right') this.field.releaseRight();
+        else this.field.inputDown = false;
+      };
       const on = (e) => {
         e.preventDefault();
-        btn.setPointerCapture?.(e.pointerId);
-        this.field[prop] = true;
+        // Сначала фиксируем нажатие, потом capture: его отсутствие или ошибка
+        // в старом WebView не должны «съедать» кнопку.
+        press();
+        try {
+          if (typeof btn.setPointerCapture === 'function') btn.setPointerCapture(e.pointerId);
+        } catch {
+          /* pointer capture недоступен — не критично */
+        }
       };
-      const off = () => {
-        this.field[prop] = false;
-      };
+      const off = () => release();
       btn.addEventListener('pointerdown', on);
       btn.addEventListener('pointerup', off);
       btn.addEventListener('pointercancel', off);
       btn.addEventListener('lostpointercapture', off);
     };
-    hold(left, 'inputLeft');
-    hold(right, 'inputRight');
-    hold(down, 'inputDown');
+    hold(left, 'left');
+    hold(right, 'right');
+    hold(down, 'down');
     rotate.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.handlers.onRotate();
@@ -5009,7 +5101,10 @@ class Storage {
   }
 
   _read() {
-    const empty = { records: { best: 0, history: [] }, settings: { sound_enabled: true, language: '' } };
+    const empty = {
+      records: { best: 0, history: [] },
+      settings: { sound_enabled: true, language: '', intro_seen: false },
+    };
     if (!this.backend) return empty;
     try {
       const raw = this.backend.getItem(STORAGE_KEY);
@@ -5023,6 +5118,7 @@ class Storage {
         settings: {
           sound_enabled: parsed?.settings?.sound_enabled !== false,
           language: typeof parsed?.settings?.language === 'string' ? parsed.settings.language : '',
+          intro_seen: parsed?.settings?.intro_seen === true,
         },
       };
     } catch {
@@ -5081,6 +5177,13 @@ class Storage {
     this.data.settings.language = value === 'en' || value === 'ru' ? value : '';
   }
 
+  get introSeen() {
+    return this.data.settings.intro_seen === true;
+  }
+  set introSeen(value) {
+    this.data.settings.intro_seen = !!value;
+  }
+
   saveRecords(best, history) {
     this.best = best;
     const sorted = history.slice().sort((a, b) => b.score - a.score);
@@ -5095,6 +5198,11 @@ class Storage {
 
   saveLanguage(lang) {
     this.language = lang;
+    this.save();
+  }
+
+  saveIntroSeen() {
+    this.introSeen = true;
     this.save();
   }
 }
@@ -5295,6 +5403,7 @@ class App {
     this._rewardContinuePending = false;
     this._controlsWasPaused = false;
     this._statsWasPaused = false;
+    this._introWasPaused = false;
     this._layoutRefreshToken = 0;
     this._scale = 1;
     this._physicsAcc = 0.0;
@@ -5311,6 +5420,7 @@ class App {
     this._refreshRecordLabel();
     this._applyStateToUi();
     this._bindInput();
+    this._maybeShowIntro();
     this._syncPlatformLanguage();
 
     if (typeof window !== 'undefined') {
@@ -5344,6 +5454,7 @@ class App {
       onStatsClose: () => this._onStatsClosePressed(),
       onControls: () => this._onControlsButtonPressed(),
       onControlsClose: () => this._onControlsClosePressed(),
+      onIntroClose: () => this._onIntroClosePressed(),
       onSound: () => this._onSoundButtonPressed(),
       onLanguage: () => this._onLanguageButtonPressed(),
       onNextOption: (i) => this._onNextOptionPressed(i),
@@ -5458,7 +5569,8 @@ class App {
       isPaused &&
       !f.isGameOver &&
       !this.ui.overlayVisible('controls') &&
-      !this.ui.overlayVisible('stats');
+      !this.ui.overlayVisible('stats') &&
+      !this.ui.overlayVisible('intro');
     this.ui.setOverlay('pause', showPause);
     this.ui.setPauseButtonText(isPaused);
     this._syncGameplayState();
@@ -5567,8 +5679,31 @@ class App {
     const f = this.field;
     this.ui.setOverlay(
       'pause',
-      f.isPaused && !f.isGameOver && !this.ui.overlayVisible('controls') && !this.ui.overlayVisible('stats'),
+      f.isPaused &&
+        !f.isGameOver &&
+        !this.ui.overlayVisible('controls') &&
+        !this.ui.overlayVisible('stats') &&
+        !this.ui.overlayVisible('intro'),
     );
+  }
+
+  // Первый запуск: показываем короткое объяснение отличий от тетриса.
+  _maybeShowIntro() {
+    if (this.storage.introSeen) return;
+    this._introWasPaused = this.field.isPaused;
+    this.ui.setOverlay('intro', true);
+    this._syncGameplayState();
+    if (!this.field.isPaused && !this.field.isGameOver) this.field.setPaused(true);
+  }
+
+  _onIntroClosePressed() {
+    if (!this.ui.overlayVisible('intro')) return;
+    this.ui.setOverlay('intro', false);
+    this.storage.saveIntroSeen();
+    const f = this.field;
+    if (!this._introWasPaused && f.isPaused && !f.isGameOver) f.setPaused(false);
+    this._updatePauseOverlayVisibility();
+    this._syncGameplayState();
   }
 
   _onSoundButtonPressed() {
@@ -5617,7 +5752,8 @@ class App {
       !f.isPaused &&
       !f.isGameOver &&
       !this.ui.overlayVisible('controls') &&
-      !this.ui.overlayVisible('stats');
+      !this.ui.overlayVisible('stats') &&
+      !this.ui.overlayVisible('intro');
     Platform.setGameplayActive(active);
   }
 
@@ -5632,19 +5768,24 @@ class App {
         if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space'].includes(e.code)) e.preventDefault();
         return;
       }
+      if (this.ui.overlayVisible('intro')) {
+        if (['Enter', 'NumpadEnter', 'Space', 'Escape'].includes(e.code)) this._onIntroClosePressed();
+        else if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.code)) e.preventDefault();
+        return;
+      }
       const code = e.code;
       const field = this.field;
 
       // Удержание направления — флаг поля, повтор обрабатывает сам шаг physicsTick.
       if (code === 'ArrowLeft' || code === 'KeyA') {
         this.keys.left = true;
-        field.inputLeft = true;
+        field.pressLeft();
         e.preventDefault();
         return;
       }
       if (code === 'ArrowRight' || code === 'KeyD') {
         this.keys.right = true;
-        field.inputRight = true;
+        field.pressRight();
         e.preventDefault();
         return;
       }
@@ -5698,10 +5839,10 @@ class App {
       const field = this.field;
       if (code === 'ArrowLeft' || code === 'KeyA') {
         this.keys.left = false;
-        field.inputLeft = false;
+        field.releaseLeft();
       } else if (code === 'ArrowRight' || code === 'KeyD') {
         this.keys.right = false;
-        field.inputRight = false;
+        field.releaseRight();
       } else if (code === 'ArrowDown' || code === 'KeyS') {
         this.keys.down = false;
         field.inputDown = false;
@@ -5710,7 +5851,9 @@ class App {
     window.addEventListener('keyup', release);
     window.addEventListener('blur', () => {
       this.keys.left = this.keys.right = this.keys.down = false;
-      this.field.inputLeft = this.field.inputRight = this.field.inputDown = false;
+      this.field.releaseLeft();
+      this.field.releaseRight();
+      this.field.inputDown = false;
     });
   }
 
@@ -5760,8 +5903,10 @@ class App {
   _rebuildUiKeepState() {
     const controlsWasVisible = this.ui.overlayVisible('controls');
     const statsWasVisible = this.ui.overlayVisible('stats');
+    const introWasVisible = this.ui.overlayVisible('intro');
     this._buildUiAndState();
     this.ui.setOverlay('controls', controlsWasVisible);
+    this.ui.setOverlay('intro', introWasVisible);
     if (statsWasVisible) {
       this.ui.refreshStatsText();
       this.ui.setOverlay('stats', true);
@@ -5786,7 +5931,9 @@ class App {
       this.ui.setGameOverLabels(f.score, f.maxGroup, f.getAverageGroup(), f.chainsCount, this.bestScore);
       this._refreshRewardContinueButton();
     }
-    if (f.isPaused && !f.isGameOver && !controlsWasVisible && !statsWasVisible) this.ui.setOverlay('pause', true);
+    if (f.isPaused && !f.isGameOver && !controlsWasVisible && !statsWasVisible && !introWasVisible) {
+      this.ui.setOverlay('pause', true);
+    }
     this.ui.setNextSelection(f.selectedNextIndex);
   }
 
