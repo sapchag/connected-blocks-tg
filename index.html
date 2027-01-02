@@ -2158,6 +2158,16 @@ const EN = {
   'Запусти цепную реакцию': 'Trigger a chain reaction',
   'Это не тетрис': 'This is not Tetris',
   'Понятно, играть': 'Got it — play',
+  'Как играть': 'How to play',
+  'Повторить пример': 'Replay example',
+  'Показать пример': 'Show example',
+  'Пример %d из %d': 'Example %d of %d',
+  '1. Соедини разъёмы: оранжевый штырь входит в бирюзовое гнездо. Зелёное кольцо — контакт есть.':
+    '1. Link the connectors: the amber plug goes into the teal socket. A green ring means linked.',
+  '2. Когда соединены все разъёмы фигурки, она исчезает вместе со своей сетью. Линии, как в тетрисе, здесь не собираются.':
+    '2. When every connector on a piece is linked, it disappears together with its network. Lines are not cleared like in Tetris.',
+  '3. Фигурки без опоры падают вниз и соединяются с другими — так получается цепочка.':
+    '3. Unsupported pieces fall down and link with others — that is how a chain reaction starts.',
 };
 
 const INTRO_RU =
@@ -4140,10 +4150,287 @@ function drawPreview(canvas, def, cssWidth, cssHeight, pixelRatio) {
 return { PAD, Renderer, drawPreview };
 })();
 
-// ===== src/ui.js =====
+// ===== src/tutorial.js =====
 const __cb_mod_7 = (() => {
 const { I18n, fmt } = __cb_mod_4;
+// Встроенный анимированный пример правил для первого запуска и справки.
+// Рисует короткое «видео» на Canvas без внешних файлов: соединение разъёмов,
+// исчезновение сети и падение фигурки без опоры.
+
+const W = 380;
+const H = 230;
+const COLS = 6;
+const ROWS = 5;
+const CELL = 40;
+const OX = (W - COLS * CELL) / 2;
+const OY = (H - ROWS * CELL) / 2;
+const TOTAL = 13.6;
+const PHASE_ENDS = [4.6, 9.0, TOTAL];
+const STEP_COUNT = 3;
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function smooth(p) {
+  return p * p * (3 - 2 * p);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+class TutorialDemo {
+  constructor(canvas, captionEl, stepEl, stageScale = 1) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.captionEl = captionEl;
+    this.stepEl = stepEl;
+    this.running = false;
+    this.raf = 0;
+    this.startTime = 0;
+    this.lastPhase = -1;
+    const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+    this.q = Math.min(3, Math.max(1, dpr * stageScale));
+    canvas.width = Math.round(W * this.q);
+    canvas.height = Math.round(H * this.q);
+    this.drawFrame(0);
+  }
+
+  _drawGrid(ctx) {
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, W, H);
+    roundRect(ctx, OX - 6, OY - 6, COLS * CELL + 12, ROWS * CELL + 12, 10);
+    ctx.fillStyle = '#0e1930';
+    ctx.fill();
+    ctx.strokeStyle = '#22324f';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.10)';
+    ctx.lineWidth = 1;
+    for (let c = 0; c <= COLS; c++) {
+      ctx.beginPath();
+      ctx.moveTo(OX + c * CELL + 0.5, OY);
+      ctx.lineTo(OX + c * CELL + 0.5, OY + ROWS * CELL);
+      ctx.stroke();
+    }
+    for (let r = 0; r <= ROWS; r++) {
+      ctx.beginPath();
+      ctx.moveTo(OX, OY + r * CELL + 0.5);
+      ctx.lineTo(OX + COLS * CELL, OY + r * CELL + 0.5);
+      ctx.stroke();
+    }
+  }
+
+  _drawBlock(ctx, col, row, color, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const x = OX + col * CELL + 3;
+    const y = OY + row * CELL + 3;
+    const s = CELL - 6;
+    roundRect(ctx, x, y, s, s, 7);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawPlug(ctx, x, y, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#ffb74d';
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7c4a03';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawSocket(ctx, x, y, alpha = 1) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#4dd0e1';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#0e1930';
+    ctx.beginPath();
+    ctx.arc(x, y, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawLink(ctx, x, y, pulse = 1) {
+    ctx.save();
+    ctx.strokeStyle = '#86efac';
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = '#86efac';
+    ctx.shadowBlur = 10 * pulse;
+    ctx.beginPath();
+    ctx.arc(x, y, 7 + 1.5 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawFlash(ctx, x, y, t, alpha = 1) {
+    if (t < 0 || t > 1) return;
+    const r = 18 + 70 * t;
+    ctx.save();
+    ctx.globalAlpha = (1 - t) * 0.45 * alpha;
+    ctx.fillStyle = '#86efac';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _updateCaption(phase) {
+    const texts = [
+      I18n.t(
+        '1. Соедини разъёмы: оранжевый штырь входит в бирюзовое гнездо. Зелёное кольцо — контакт есть.',
+      ),
+      I18n.t(
+        '2. Когда соединены все разъёмы фигурки, она исчезает вместе со своей сетью. Линии, как в тетрисе, здесь не собираются.',
+      ),
+      I18n.t(
+        '3. Фигурки без опоры падают вниз и соединяются с другими — так получается цепочка.',
+      ),
+    ];
+    if (this.captionEl) this.captionEl.textContent = texts[phase] || '';
+    if (this.stepEl) this.stepEl.textContent = fmt(I18n.t('Пример %d из %d'), phase + 1, STEP_COUNT);
+  }
+
+  drawFrame(time) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const sx = this.canvas.width / W;
+    const sy = this.canvas.height / H;
+    ctx.setTransform(sx, 0, 0, sy, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    this._drawGrid(ctx);
+
+    const t = ((time % TOTAL) + TOTAL) % TOTAL;
+    let phase = 0;
+    while (phase < PHASE_ENDS.length - 1 && t >= PHASE_ENDS[phase]) phase++;
+    if (phase !== this.lastPhase) {
+      this.lastPhase = phase;
+      this._updateCaption(phase);
+    }
+
+    if (phase === 0) {
+      // Появление двух фигурок и соединение штыря с гнездом.
+      const p = smooth(clamp((t - 0.7) / 1.9, 0, 1));
+      const leftCol = 1;
+      const rightCol = 4 - 2 * p;
+      const row = 2;
+      const y = OY + row * CELL + CELL / 2;
+      this._drawBlock(ctx, leftCol, row, '#38bdf8');
+      this._drawBlock(ctx, rightCol, row, '#f472b6');
+      const edgeX = OX + (leftCol + 1) * CELL;
+      this._drawPlug(ctx, edgeX, y);
+      this._drawSocket(ctx, OX + rightCol * CELL, y);
+      if (p >= 0.999) {
+        const pulse = 0.6 + 0.4 * Math.sin(t * 8);
+        this._drawLink(ctx, edgeX, y, pulse);
+      }
+      return;
+    }
+
+    if (phase === 1) {
+      // Соединённая сеть мигает и исчезает.
+      const local = t - PHASE_ENDS[0];
+      const row = 2;
+      const y = OY + row * CELL + CELL / 2;
+      const flashT = clamp((local - 0.9) / 0.9, 0, 1);
+      const fade = 1 - smooth(clamp((local - 0.9) / 0.7, 0, 1));
+      const alpha = local < 0.9 ? 1 : fade;
+      if (alpha > 0.01) {
+        this._drawBlock(ctx, 1, row, '#38bdf8', alpha);
+        this._drawBlock(ctx, 2, row, '#f472b6', alpha);
+        const edgeX = OX + 2 * CELL;
+        this._drawPlug(ctx, edgeX, y, alpha);
+        this._drawSocket(ctx, edgeX, y, alpha);
+        this._drawLink(ctx, edgeX, y, 1, alpha);
+      }
+      this._drawFlash(ctx, OX + 2 * CELL, y, flashT);
+      if (local > 1.7) {
+        const pop = clamp((local - 1.7) / 2.4, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = 1 - Math.max(0, (pop - 0.65) / 0.35);
+        ctx.fillStyle = '#86efac';
+        ctx.font = '700 22px "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('+300', OX + 2 * CELL, y - 24 - 26 * pop);
+        ctx.restore();
+      }
+      return;
+    }
+
+    // Фигурка без опоры падает на нижнюю и соединяется с ней.
+    const local = t - PHASE_ENDS[1];
+    const p = smooth(clamp((local - 0.5) / 1.5, 0, 1));
+    const fallingRow = 2 * p;
+    const bottomRow = 3;
+    const yBoundary = OY + bottomRow * CELL;
+    const x = OX + 2 * CELL + CELL / 2;
+    this._drawBlock(ctx, 2, bottomRow, '#f472b6');
+    this._drawBlock(ctx, 2, fallingRow, '#38bdf8');
+    this._drawSocket(ctx, x, yBoundary);
+    this._drawPlug(ctx, x, yBoundary);
+    if (p >= 0.999) {
+      const pulse = 0.6 + 0.4 * Math.sin(local * 8);
+      this._drawLink(ctx, x, yBoundary, pulse);
+    }
+  }
+
+  _tick() {
+    if (!this.running) return;
+    const elapsed = (performance.now() - this.startTime) / 1000;
+    this.drawFrame(elapsed);
+    this.raf = requestAnimationFrame(() => this._tick());
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.startTime = performance.now();
+    this.lastPhase = -1;
+    this._tick();
+  }
+
+  stop() {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  replay() {
+    this.startTime = performance.now();
+    this.lastPhase = -1;
+    this.drawFrame(0);
+    if (!this.running) this.start();
+  }
+}
+return { TutorialDemo };
+})();
+
+// ===== src/ui.js =====
+const __cb_mod_8 = (() => {
+const { I18n, fmt } = __cb_mod_4;
 const { drawPreview } = __cb_mod_6;
+const { TutorialDemo } = __cb_mod_7;
 // DOM-интерфейс Connected Blocks — порт scripts/main.gd (Control-ноды → HTML-элементы).
 // Поле рисуется на Canvas (render.js), а панели, карточки, кнопки и оверлеи — обычный DOM.
 
@@ -4306,6 +4593,7 @@ class UI {
     this.goalLabels = [];
     this.goalBars = [];
     this.overlays = {};
+    this.tutorialDemo = null;
     this.firstPixelRatio = 1;
     this.levelInfo = { level: field.speedLevel, speed: field.currentFallSpeed, removed: field.networksRemoved };
     // Корень DOM-интерфейса создаётся один раз: canvas поля и stage не трогаем.
@@ -4320,6 +4608,10 @@ class UI {
     this.logicalH = logicalH;
     this.layout = computeLayout(logicalW, logicalH, this.config);
     this.layoutMode = this.layout.mode;
+    if (this.tutorialDemo) {
+      this.tutorialDemo.stop();
+      this.tutorialDemo = null;
+    }
     this.root.innerHTML = '';
     this.goalLabels = [];
     this.goalBars = [];
@@ -4598,7 +4890,7 @@ class UI {
       gameOver: this._makeOverlay(board, 350, 470, 'gameOver'),
       controls: this._makeOverlay(board, 400, 760, 'controls'),
       stats: this._makeOverlay(board, 400, 600, 'stats'),
-      intro: this._makeOverlay(board, 420, 600, 'intro'),
+      intro: this._makeOverlay(board, 420, 760, 'intro'),
     };
 
     // Пауза.
@@ -4611,13 +4903,41 @@ class UI {
       box.append(this._overlayButton(I18n.t('Начать заново'), 20, BTN_DARK, () => this.handlers.onRestart()));
     }
 
-    // Первый запуск: короткое объяснение, чем игра отличается от тетриса.
+    // Первый запуск и справка: короткое анимированное «видео» с примерами.
     {
       const box = this.overlays.intro.box;
-      box.append(el('div', { cls: 'ov-title', text: I18n.t('Это не тетрис'), style: { fontSize: '28px', color: COLOR_TEXT } }));
-      const text = el('div', { cls: 'ov-text', text: I18n.introText() });
-      box.append(text);
-      box.append(this._overlayButton(I18n.t('Понятно, играть'), 22, BTN_CYAN, () => this.handlers.onIntroClose()));
+      box.append(
+        el('div', {
+          cls: 'ov-title',
+          text: I18n.t('Как играть'),
+          style: { fontSize: '28px', color: COLOR_TEXT },
+        }),
+      );
+      const demoCanvas = el('canvas', { cls: 'tutorial-canvas' });
+      demoCanvas.style.display = 'block';
+      demoCanvas.style.width = '380px';
+      demoCanvas.style.height = '230px';
+      demoCanvas.style.maxWidth = '100%';
+      demoCanvas.style.borderRadius = '10px';
+      demoCanvas.style.border = '1px solid #22324f';
+      box.append(demoCanvas);
+      const caption = el('div', { cls: 'ov-text', text: '' });
+      caption.style.minHeight = '84px';
+      caption.style.maxHeight = '96px';
+      caption.style.flex = '0 0 auto';
+      caption.style.fontSize = '15px';
+      const stepLabel = el('div', { text: '', style: { fontSize: '12px', color: COLOR_MUTED, letterSpacing: '0.04em' } });
+      box.append(caption, stepLabel);
+      const row = el('div', { style: { display: 'flex', gap: '10px', justifyContent: 'center', width: '100%' } });
+      const replay = this._overlayButton(I18n.t('Повторить пример'), 16, BTN_DARK, () => this.tutorialDemo?.replay());
+      replay.style.minWidth = '160px';
+      replay.style.padding = '0 10px';
+      const closeBtn = this._overlayButton(I18n.t('Понятно, играть'), 18, BTN_CYAN, () => this.handlers.onIntroClose());
+      closeBtn.style.minWidth = '160px';
+      closeBtn.style.padding = '0 10px';
+      row.append(replay, closeBtn);
+      box.append(row);
+      this.tutorialDemo = new TutorialDemo(demoCanvas, caption, stepLabel, this.stageScale);
     }
 
     // Окончание игры.
@@ -4645,7 +4965,15 @@ class UI {
         text: I18n.controlsHelp(bonusFormulaText(this.config)),
       });
       box.append(text);
-      box.append(this._overlayButton(I18n.t('Понятно'), 22, BTN_CYAN, () => this.handlers.onControlsClose()));
+      const row = el('div', { style: { display: 'flex', gap: '10px', justifyContent: 'center', width: '100%' } });
+      const showBtn = this._overlayButton(I18n.t('Показать пример'), 16, BTN_DARK, () => this.handlers.onShowTutorial());
+      showBtn.style.minWidth = '170px';
+      showBtn.style.padding = '0 10px';
+      const okBtn = this._overlayButton(I18n.t('Понятно'), 18, BTN_CYAN, () => this.handlers.onControlsClose());
+      okBtn.style.minWidth = '120px';
+      okBtn.style.padding = '0 10px';
+      row.append(showBtn, okBtn);
+      box.append(row);
     }
 
     // Статистика и история рекордов.
@@ -4833,6 +5161,10 @@ class UI {
     const ov = this.overlays[name];
     if (!ov) return;
     ov.el.style.display = visible ? 'flex' : 'none';
+    if (name === 'intro') {
+      if (visible) this.tutorialDemo?.start();
+      else this.tutorialDemo?.stop();
+    }
   }
 
   overlayVisible(name) {
@@ -4916,7 +5248,7 @@ return { COLOR_BG, COLOR_CARD, COLOR_CARD_BORDER, COLOR_TEXT, COLOR_MUTED, COLOR
 })();
 
 // ===== src/sfx.js =====
-const __cb_mod_8 = (() => {
+const __cb_mod_9 = (() => {
 // Процедурные звуки и вибрация — порт scripts/sfx.gd на WebAudio.
 // Звуки синтезируются в PCM при первом жесте (AudioContext требует жеста пользователя).
 
@@ -5075,7 +5407,7 @@ return { Sfx };
 })();
 
 // ===== src/storage.js =====
-const __cb_mod_9 = (() => {
+const __cb_mod_10 = (() => {
 // Сохранение рекордов, истории и настроек — порт работы с user://connection_tetris.cfg
 // на localStorage. Ключи повторяют структуру ConfigFile: records.best, records.history,
 // settings.sound_enabled, settings.language.
@@ -5210,7 +5542,7 @@ return { HISTORY_LIMIT, Storage };
 })();
 
 // ===== src/platform.js =====
-const __cb_mod_10 = (() => {
+const __cb_mod_11 = (() => {
 // Мост к платформе (Яндекс Игры / Telegram Mini Apps / обычная страница).
 // Заменяет scripts/platform_sdk.gd: в JS-сборке JavaScriptBridge не нужен —
 // window.PlatformBridge вызывается напрямую. Если страница его не определила
@@ -5359,15 +5691,15 @@ return { Platform };
 })();
 
 // ===== src/main.js =====
-const __cb_mod_11 = (() => {
+const __cb_mod_12 = (() => {
 const { GameConfig } = __cb_mod_3;
 const { Field } = __cb_mod_5;
 const { Renderer, PAD } = __cb_mod_6;
-const { UI, computeLayout, bonusFormulaText, BASE_W, BASE_H } = __cb_mod_7;
-const { Sfx } = __cb_mod_8;
-const { Storage, HISTORY_LIMIT } = __cb_mod_9;
+const { UI, computeLayout, bonusFormulaText, BASE_W, BASE_H } = __cb_mod_8;
+const { Sfx } = __cb_mod_9;
+const { Storage, HISTORY_LIMIT } = __cb_mod_10;
 const { I18n, fmt } = __cb_mod_4;
-const { Platform } = __cb_mod_10;
+const { Platform } = __cb_mod_11;
 // Точка входа веб-версии Connected Blocks: связывает поле, отрисовку, DOM-интерфейс,
 // звук, хранилище и мост платформы. Порт scripts/main.gd без Godot-рантайма.
 
@@ -5454,6 +5786,7 @@ class App {
       onStatsClose: () => this._onStatsClosePressed(),
       onControls: () => this._onControlsButtonPressed(),
       onControlsClose: () => this._onControlsClosePressed(),
+      onShowTutorial: () => this._onShowTutorialPressed(),
       onIntroClose: () => this._onIntroClosePressed(),
       onSound: () => this._onSoundButtonPressed(),
       onLanguage: () => this._onLanguageButtonPressed(),
@@ -5703,6 +6036,21 @@ class App {
     const f = this.field;
     if (!this._introWasPaused && f.isPaused && !f.isGameOver) f.setPaused(false);
     this._updatePauseOverlayVisibility();
+    this._syncGameplayState();
+  }
+
+  // Открыть анимированный пример из справки (кнопка «Показать пример»).
+  _onShowTutorialPressed() {
+    if (this.ui.overlayVisible('stats')) this._onStatsClosePressed();
+    this.ui.setOverlay('controls', false);
+    const f = this.field;
+    this._introWasPaused = this._controlsWasPaused;
+    this._controlsWasPaused = false;
+    this.ui.setOverlay('intro', true);
+    // Если справка уже поставила игру на паузу, она остаётся на паузе;
+    // после закрытия примера _onIntroClosePressed вернёт игру в игру.
+    if (!this._introWasPaused && !f.isPaused && !f.isGameOver) f.setPaused(true);
+    this.ui.setOverlay('pause', false);
     this._syncGameplayState();
   }
 
